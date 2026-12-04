@@ -2,12 +2,17 @@
 # Builds "AZ Zikr.app" into mac/dist/ (and installs it to /Applications with --install).
 set -e
 cd "$(dirname "$0")"
-swift build -c release
-.build/release/AZZikr --make-icon Resources/icon-1024.png
+# The DMG we ship is universal (Apple Silicon + Intel); that needs full Xcode, so local builds stay native.
+ARCHS=()
+[[ "$1" == "--dmg" ]] && ARCHS=(--arch arm64 --arch x86_64)
+swift build -c release $ARCHS
+BIN="$(swift build -c release $ARCHS --show-bin-path)/AZZikr"
+[[ "$1" != "--dmg" ]] || lipo "$BIN" -verify_arch arm64 x86_64
+"$BIN" --make-icon Resources/icon-1024.png
 APP="dist/AZ Zikr.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/AZZikr "$APP/Contents/MacOS/AZZikr"
+cp "$BIN" "$APP/Contents/MacOS/AZZikr"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp -R ../web "$APP/Contents/Resources/web"   # shared UI (same files the Windows build uses)
 
