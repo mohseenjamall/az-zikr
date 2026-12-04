@@ -26,6 +26,7 @@ namespace AZZikr
         public string order { get; set; } = "seq";    // seq | rand
         public string pos { get; set; } = "cursor";   // cursor | fixed
         public string corner { get; set; } = "tr";    // tl tc tr bl bc br
+        public bool checkUpdates { get; set; } = true; // notify about new versions
         public List<Zikr> azkar { get; set; } = Defaults();
 
         public static List<Zikr> Defaults() => new List<Zikr> {

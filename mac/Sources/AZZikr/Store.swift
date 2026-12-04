@@ -17,6 +17,7 @@ struct Settings: Codable, Equatable {
     var order = "seq"       // seq | rand
     var pos = "cursor"      // cursor | fixed
     var corner = "tr"       // tl tc tr bl bc br
+    var checkUpdates = true // notify about new versions
     var azkar: [Zikr] = [
         Zikr(t: "أستغفر الله", on: true), Zikr(t: "سبحان الله", on: true),
         Zikr(t: "الحمد لله", on: true), Zikr(t: "لا إله إلا الله", on: true),
@@ -40,6 +41,7 @@ struct Settings: Codable, Equatable {
         order = (try? c.decode(String.self, forKey: .order)) ?? d.order
         pos = (try? c.decode(String.self, forKey: .pos)) ?? d.pos
         corner = (try? c.decode(String.self, forKey: .corner)) ?? d.corner
+        checkUpdates = (try? c.decode(Bool.self, forKey: .checkUpdates)) ?? d.checkUpdates
         azkar = (try? c.decode([Zikr].self, forKey: .azkar)) ?? d.azkar
         if azkar.isEmpty { azkar = d.azkar }
     }

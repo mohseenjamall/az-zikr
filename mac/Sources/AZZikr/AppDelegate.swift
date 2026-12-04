@@ -13,6 +13,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     private var lastShown = Date.distantPast
     private var seqIndex = 0
 
+    // update check
+    private var updateTimer: Timer?
+    private var latestVersion: String?
+    private var updatesOn = true
+
     private let arabic: NumberFormatter = {
         let f = NumberFormatter()
         f.locale = Locale(identifier: "ar_EG")
@@ -38,6 +43,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         if !UserDefaults.standard.bool(forKey: "didOnboard") {
             UserDefaults.standard.set(true, forKey: "didOnboard")
             settingsWC.show()
+        }
+
+        verifyVersionComparison()
+
+        // Check for updates at launch, then every 24h
+        updatesOn = Store.shared.settings.checkUpdates
+        scheduleUpdateCheck()
+    }
+
+    // MARK: - Update check
+
+    private func scheduleUpdateCheck() {
+        checkForUpdates()
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkForUpdates() }
+        }
+    }
+
+    private func checkForUpdates() {
+        guard Store.shared.settings.checkUpdates,
+              let url = URL(string: "https://api.github.com/repos/mohseenjamall/az-zikr/releases/latest") else { return }
+
+        var request = URLRequest(url: url)
+        request.setValue("AZZikr", forHTTPHeaderField: "User-Agent")
+
+        Task { @MainActor in
+            do {
+                let (data, _) = try await URLSession.shared.data(for: request)
+                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let tagName = json["tag_name"] as? String else {
+                    NSLog("AZZikr: update check: invalid response")
+                    return
+                }
+                let latest = tagName.hasPrefix("v") ? String(tagName.dropFirst()) : tagName
+                if isVersionNewer(latest, than: currentAppVersion()) { latestVersion = latest }
+            } catch {
+                NSLog("AZZikr: update check failed: \(error)")
+            }
+        }
+    }
+
+    private func currentAppVersion() -> String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+    }
+
+    private func isVersionNewer(_ latest: String, than current: String) -> Bool {
+        let l = latest.split(separator: ".").compactMap { Int($0) }
+        let c = current.split(separator: ".").compactMap { Int($0) }
+        let maxCount = max(l.count, c.count)
+        for i in 0..<maxCount {
+            let lv = i < l.count ? l[i] : 0
+            let cv = i < c.count ? c[i] : 0
+            if lv != cv { return lv > cv }
+        }
+        return false
+    }
+
+    // Self-check for version comparison (runs once in DEBUG)
+    private func verifyVersionComparison() {
+        #if DEBUG
+        struct Test { let a, b: String; let expect: Bool }
+        let tests: [Test] = [
+            Test(a: "1.0.10", b: "1.0.9", expect: true),   // 1.0.10 > 1.0.9
+            Test(a: "1.0.2",  b: "1.0.2", expect: false),  // equal = no notice
+            Test(a: "1.0.2",  b: "1.0.2.0", expect: false), // 1.0.2 == 1.0.2.0
+            Test(a: "2.0.0",  b: "1.9.9", expect: true),   // major bump
+            Test(a: "1.1.0",  b: "1.0.9", expect: true),   // minor bump
+            Test(a: "1.0.0",  b: "1.0.1", expect: false),  // older
+        ]
+        for t in tests {
+            let result = isVersionNewer(t.a, than: t.b)
+            assert(result == t.expect, "Version check failed: \(t.a) > \(t.b) expected \(t.expect) got \(result)")
+        }
+        NSLog("AZZikr: version comparison self-check passed")
+        #endif
+    }
+
+    @objc private func openReleasesPage() {
+        if let url = URL(string: "https://github.com/mohseenjamall/az-zikr/releases/latest") {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -88,6 +173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         clicks = 0
         lastShown = .distantPast
         refreshStatusIcon()
+        // check again only when the toggle is switched back on, not on every settings save
+        let on = Store.shared.settings.checkUpdates
+        if on && !updatesOn { checkForUpdates() }
+        updatesOn = on
     }
 
     func testBubble() {
@@ -131,6 +220,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         header.isEnabled = false
         menu.addItem(header)
         menu.addItem(.separator())
+
+        // Update notice (right under header area)
+        if let latest = latestVersion, Store.shared.settings.checkUpdates {
+            let updateItem = NSMenuItem(title: "فيه تحديث \(latest)", action: #selector(openReleasesPage), keyEquivalent: "")
+            updateItem.target = self
+            menu.addItem(updateItem)
+            menu.addItem(.separator())
+        }
 
         let toggle = NSMenuItem(title: s.settings.enabled ? "إيقاف مؤقت" : "تشغيل",
                                 action: #selector(toggleEnabled), keyEquivalent: "")

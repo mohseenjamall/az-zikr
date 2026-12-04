@@ -169,6 +169,7 @@
   </div>
 
   <div class="opt"><span>يشتغل لوحده مع فتح الجهاز</span><button class="switch sm" id="login"></button></div>
+  <div class="opt"><span>نبهني بالتحديثات</span><button class="switch sm" id="updates"></button></div>
 
   <div class="foot">
     <button class="btn" id="test">جرّب البابل</button>
@@ -201,7 +202,7 @@ const bridge = {
   }
 };
 const DEFAULTS = {
-  enabled:true, mode:'click', sec:5, nth:3, dur:1600, size:13, style:'text', order:'seq', pos:'cursor', corner:'tr',
+  enabled:true, mode:'click', sec:5, nth:3, dur:1600, size:13, style:'text', order:'seq', pos:'cursor', corner:'tr', checkUpdates:true,
   azkar:[
     {t:'أستغفر الله',on:true},{t:'سبحان الله',on:true},{t:'الحمد لله',on:true},{t:'لا إله إلا الله',on:true},
     {t:'الله أكبر',on:false},{t:'اللهم صلِّ على محمد',on:false},{t:'سبحان الله وبحمده',on:false},{t:'لا حول ولا قوة إلا بالله',on:false}
@@ -263,9 +264,10 @@ function render(){
 
 /* Called by the native shell */
 window.AZ = {
-  load(settings, count, login){ S = Object.assign(JSON.parse(JSON.stringify(DEFAULTS)), settings || {}); ensureOne(); render(); AZ.setCount(count); AZ.setLogin(login); },
+  load(settings, count, login){ S = Object.assign(JSON.parse(JSON.stringify(DEFAULTS)), settings || {}); ensureOne(); render(); AZ.setCount(count); AZ.setLogin(login); AZ.setUpdates(S.checkUpdates); },
   setCount(n){ $('#count').textContent = ar(n || 0); },
   setLogin(on){ $('#login').classList.toggle('on', !!on); },
+  setUpdates(on){ $('#updates').classList.toggle('on', !!on); },
   setEnabled(on){ if (S) { S.enabled = !!on; $('#power').classList.toggle('on', S.enabled); } }
 };
 
@@ -284,6 +286,7 @@ $('#newZ').onkeydown = e => { if (e.key === 'Enter') $('#addZ').click(); };
 $('#reset').onclick = () => bridge.send({type:'reset'});
 $('#test').onclick = () => bridge.send({type:'test'});
 $('#login').onclick = () => { const on = !$('#login').classList.contains('on'); AZ.setLogin(on); bridge.send({type:'login', on}); };
+$('#updates').onclick = () => { const on = !$('#updates').classList.contains('on'); S.checkUpdates = on; $('#updates').classList.toggle('on', on); save(); };
 $$('[data-href]').forEach(a => a.onclick = e => { e.preventDefault(); bridge.send({type:'open', url:a.dataset.href}); });
 
 bridge.send({type:'ready'});

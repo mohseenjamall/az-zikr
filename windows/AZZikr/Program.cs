@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -28,15 +32,20 @@ namespace AZZikr
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         const string RunName = "AZ Zikr";
+        const string UpdateUrl = "https://api.github.com/repos/mohseenjamall/az-zikr/releases/latest";
+        const string ReleasesUrl = "https://github.com/mohseenjamall/az-zikr/releases/latest";
 
         readonly NotifyIcon tray;
         readonly MouseHook hook;
         readonly BubbleManager bubbles = new BubbleManager();
         readonly SynchronizationContext ui;
         readonly Random rnd = new Random();
+        readonly System.Threading.Timer updateTimer;
         SettingsForm settingsForm;
         int clicks, seq;
         DateTime lastShown = DateTime.MinValue;
+        string latestVersion;
+        bool updatesOn;
 
         public Icon AppIcon { get; }
 
@@ -60,6 +69,12 @@ namespace AZZikr
 
             // The hook callback returns immediately; the bubble is drawn right after, on the UI thread.
             hook = new MouseHook(pt => ui.Post(_ => OnClick(pt), null));
+
+            VerifyVersionComparison();
+            updatesOn = Store.Settings.checkUpdates;
+
+            // Check for updates at launch, then every 24h
+            updateTimer = new System.Threading.Timer(_ => CheckForUpdates(), null, TimeSpan.Zero, TimeSpan.FromHours(24));
 
             if (Store.IsFirstRun && !fromStartup) OpenSettings();
         }
@@ -87,7 +102,13 @@ namespace AZZikr
         }
 
         // ---------- ISettingsHost ----------
-        public void SettingsChanged() { clicks = 0; lastShown = DateTime.MinValue; }
+        public void SettingsChanged()
+        {
+            clicks = 0; lastShown = DateTime.MinValue;
+            // check again only when the toggle is switched back on, not on every settings save
+            if (Store.Settings.checkUpdates && !updatesOn) updateTimer.Change(TimeSpan.Zero, TimeSpan.FromHours(24));
+            updatesOn = Store.Settings.checkUpdates;
+        }
 
         public void TestBubble()
         {
@@ -122,10 +143,103 @@ namespace AZZikr
             m.Items.Clear();
             m.Items.Add(new ToolStripMenuItem("ذكرت الله النهارده: " + Arabic(Store.Count)) { Enabled = false });
             m.Items.Add(new ToolStripSeparator());
+
+            // Update notice (right under header area)
+            if (latestVersion != null && Store.Settings.checkUpdates) {
+                var updateItem = new ToolStripMenuItem("فيه تحديث " + latestVersion, null, (s, e) => OpenReleasesPage());
+                m.Items.Add(updateItem);
+                m.Items.Add(new ToolStripSeparator());
+            }
+
             m.Items.Add(Store.Settings.enabled ? "إيقاف مؤقت" : "تشغيل", null, (s, e) => ToggleEnabled());
             m.Items.Add("الإعدادات…", null, (s, e) => OpenSettings());
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("خروج", null, (s, e) => ExitThread());
+        }
+
+        // ---------- update check ----------
+        void CheckForUpdates()
+        {
+            if (!Store.Settings.checkUpdates) return;
+
+            try {
+                using (var client = new WebClient()) {
+                    client.Headers["User-Agent"] = "AZZikr";
+                    var json = client.DownloadString(UpdateUrl);
+                    // Simple JSON parsing for tag_name without extra dependencies
+                    var tagName = ExtractTagName(json);
+                    if (string.IsNullOrEmpty(tagName)) return;
+
+                    var latest = tagName.StartsWith("v") ? tagName.Substring(1) : tagName;
+                    var current = CurrentAppVersion();
+                    if (IsVersionNewer(latest, current)) {
+                        ui.Post(_ => {
+                            latestVersion = latest;
+                        }, null);
+                    }
+                }
+            } catch (Exception ex) {
+                // Log and ignore - never crash, never block UI
+                System.Diagnostics.Debug.WriteLine("AZZikr: update check failed: " + ex.Message);
+            }
+        }
+
+        string CurrentAppVersion() {
+            try {
+                var asm = Assembly.GetExecutingAssembly();
+                var ver = asm.GetName().Version;
+                return ver != null ? $"{ver.Major}.{ver.Minor}.{ver.Build}" : "1.0.0";
+            } catch {
+                return "1.0.0";
+            }
+        }
+
+        bool IsVersionNewer(string latest, string current) {
+            var l = latest.Split('.');
+            var c = current.Split('.');
+            int maxLen = Math.Max(l.Length, c.Length);
+            for (int i = 0; i < maxLen; i++) {
+                int lv = i < l.Length && int.TryParse(l[i], out var v) ? v : 0;
+                int cv = i < c.Length && int.TryParse(c[i], out v) ? v : 0;
+                if (lv != cv) return lv > cv;
+            }
+            return false;
+        }
+
+        void VerifyVersionComparison() {
+#if DEBUG
+            var tests = new (string a, string b, bool expect)[] {
+                ("1.0.10", "1.0.9", true),    // 1.0.10 > 1.0.9
+                ("1.0.2", "1.0.2", false),    // equal = no notice
+                ("1.0.2", "1.0.2.0", false),  // 1.0.2 == 1.0.2.0
+                ("2.0.0", "1.9.9", true),     // major bump
+                ("1.1.0", "1.0.9", true),     // minor bump
+                ("1.0.0", "1.0.1", false),    // older
+            };
+            foreach (var t in tests) {
+                var result = IsVersionNewer(t.a, t.b);
+                System.Diagnostics.Debug.Assert(result == t.expect, $"Version check failed: {t.a} > {t.b} expected {t.expect} got {result}");
+            }
+            System.Diagnostics.Debug.WriteLine("AZZikr: version comparison self-check passed");
+#endif
+        }
+
+        string ExtractTagName(string json) {
+            // Minimal extraction for "tag_name":"v1.2.3"
+            const string key = "\"tag_name\"";
+            int idx = json.IndexOf(key);
+            if (idx < 0) return null;
+            idx = json.IndexOf(':', idx);
+            if (idx < 0) return null;
+            idx = json.IndexOf('"', idx + 1);
+            if (idx < 0) return null;
+            int end = json.IndexOf('"', idx + 1);
+            if (end < 0) return null;
+            return json.Substring(idx + 1, end - idx - 1);
+        }
+
+        void OpenReleasesPage() {
+            try { Process.Start(new ProcessStartInfo(ReleasesUrl) { UseShellExecute = true }); } catch { }
         }
 
         void ToggleEnabled()
@@ -151,6 +265,7 @@ namespace AZZikr
 
         protected override void ExitThreadCore()
         {
+            updateTimer?.Dispose();
             hook.Dispose();
             tray.Visible = false;
             tray.Dispose();
