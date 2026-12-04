@@ -8,7 +8,8 @@ ARCHS=()
 swift build -c release $ARCHS
 BIN="$(swift build -c release $ARCHS --show-bin-path)/AZZikr"
 [[ "$1" != "--dmg" ]] || lipo "$BIN" -verify_arch arm64 x86_64
-"$BIN" --make-icon Resources/icon-1024.png
+# --dmg uses the committed icon: rendering needs a GPU, which the Intel CI runner lacks (Metal abort).
+[[ "$1" == "--dmg" ]] || "$BIN" --make-icon Resources/icon-1024.png
 APP="dist/AZ Zikr.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
